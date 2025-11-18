@@ -5,6 +5,9 @@
 #include <QComboBox>
 #include <QMessageBox>
 #include <QPixmap>
+#include <QWindow>
+#include <QScreen>
+#include <QGuiApplication>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), ui(new Ui::MainWindow)
@@ -35,7 +38,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(ui->btnStart, &QPushButton::clicked, this, &MainWindow::onStart);
     connect(ui->btnStop, &QPushButton::clicked, this, &MainWindow::onStop);
-    connect(this, &MainWindow::sigFrame, this, &MainWindow::onFrameArrived);
+    connect(this, &MainWindow::sigFrame, this, &MainWindow::onFrameArrived, Qt::QueuedConnection);
 
     // auto *c = new QWidget;
     // setCentralWidget(c);
@@ -116,9 +119,12 @@ void MainWindow::onStop()
 void MainWindow::s_vcb(const gcap_frame_t *f, void *u)
 {
     auto *self = static_cast<MainWindow *>(u);
+    // 先存 pts 給 UI 計算 FPS
+    self->lastFramePtsNs_ = f->pts_ns;
     // 這裡 f 是 BGRA 一張圖，直接包成 QImage
     QImage img((const uchar *)f->data[0], f->width, f->height, f->stride[0], QImage::Format_ARGB32);
     self->sigFrame(img.copy()); // copy 確保 thread-safe
+    // emit self->sigFrame(img.copy());
 }
 void MainWindow::s_ecb(gcap_status_t, const char *m, void *u)
 {
@@ -130,4 +136,33 @@ void MainWindow::onFrameArrived(const QImage &img)
 {
     // view_->setPixmap(QPixmap::fromImage(img).scaled(view_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
     ui->labelView->setPixmap(QPixmap::fromImage(img).scaled(ui->labelView->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+
+    // 計算即時 FPS（用 pts 平滑）
+    static double avgFps = 0.0;
+    static uint64_t lastPts = 0;
+    if (lastPts != 0)
+    {
+        uint64_t now = lastFramePtsNs_; // 你可以在 s_vcb 把 f->pts_ns 存進 self->lastFramePtsNs_
+        double fps = 1e9 / double(now - lastPts);
+        if (fps > 0.0)
+            avgFps = (avgFps <= 0.0) ? fps : (avgFps * 0.9 + fps * 0.1);
+    }
+    lastPts = lastFramePtsNs_;
+
+    // 顯示輸入影像與顯示器資訊
+    auto *scr = this->windowHandle() ? this->windowHandle()->screen()
+                                     : QGuiApplication::primaryScreen();
+    QSize sz = scr->size();
+    const double hz = scr && scr->refreshRate() > 0 ? scr->refreshRate() : 60.0;
+    int depth = scr->depth() / 4;
+
+    ui->labelInfo->setText(
+        QString("Input：%1x%2 @ %3 fps\nMonitor：%4x%5 @ %6 Hz, %7-bit")
+            .arg(img.width())
+            .arg(img.height())
+            .arg(avgFps, 0, 'f', 2)
+            .arg(sz.width())
+            .arg(sz.height())
+            .arg(hz, 0, 'f', 2)
+            .arg(depth));
 }
