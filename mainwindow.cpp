@@ -17,6 +17,10 @@ MainWindow::MainWindow(QWidget *parent)
     ui->labelView->setMinimumSize(640, 360);
     ui->labelView->setAlignment(Qt::AlignCenter);
 
+    ui->comboBackend->addItem("WinMF GPU", 1);
+    ui->comboBackend->addItem("WinMF CPU", 0);
+    ui->comboBackend->addItem("DirectShow", 2);
+
     gcap_device_info_t list[16];
 
     int n = 0;
@@ -90,6 +94,9 @@ void MainWindow::onStart()
 {
     if (h_)
         return;
+
+    int backend = ui->comboBackend ? ui->comboBackend->currentData().toInt() : 1;
+    gcap_set_backend(backend);
 
     gcap_status_t st = gcap_open(deviceIndex_, &h_);
     if (st != GCAP_OK)
