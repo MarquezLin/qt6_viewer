@@ -8,6 +8,7 @@
 #include <QWindow>
 #include <QScreen>
 #include <QGuiApplication>
+#include "display_info.h"
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), ui(new Ui::MainWindow)
@@ -157,19 +158,54 @@ void MainWindow::onFrameArrived(const QImage &img)
     lastPts = lastFramePtsNs_;
 
     // 顯示輸入影像與顯示器資訊
-    auto *scr = this->windowHandle() ? this->windowHandle()->screen()
-                                     : QGuiApplication::primaryScreen();
-    QSize sz = scr->size();
-    const double hz = scr && scr->refreshRate() > 0 ? scr->refreshRate() : 60.0;
-    int depth = scr->depth() / 4;
+    QScreen *scr = nullptr;
+    if (auto *w = windowHandle())
+        scr = w->screen();
+    if (!scr)
+        scr = QGuiApplication::primaryScreen();
 
-    ui->labelInfo->setText(
-        QString("Input：%1x%2 @ %3 fps\nMonitor：%4x%5 @ %6 Hz, %7-bit")
+    const QSize sz = scr ? scr->size() : QSize();
+    const double hz = scr && scr->refreshRate() > 0 ? scr->refreshRate() : 60.0;
+    const int bpp = scr ? scr->depth() : 32;
+    const int bpc = (bpp >= 24) ? bpp / 4 : bpp / 3;
+
+    // --- 再用 WinAPI + DXGI 查「這個視窗實際在哪個螢幕輸出」 ---
+    HWND hwnd = reinterpret_cast<HWND>(this->windowHandle()->winId());
+    HMONITOR hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+
+    GpuDisplayInfo gpu = queryDisplayInfoForMonitor(hmon);
+
+    QString gpuInfoStr;
+    if (gpu.valid)
+    {
+        gpuInfoStr = QString(
+                         "Output Color Depth: %1 bpc\n"
+                         "Output Color Format: %2\n"
+                         "Output Dynamic Range: %3\n"
+                         "Color Space / HDR: %4")
+                         .arg(gpu.bitsPerColor)
+                         .arg(gpu.colorSpaceStr)
+                         .arg(gpu.dynamicRangeStr)
+                         .arg(gpu.gamutStr);
+    }
+    else
+    {
+        gpuInfoStr = "Unable to read GPU color information";
+    }
+
+    ui->labelinfo1->setText(
+        QString("Input: %1x%2 @ %3 fps\n"
+                "Desktop: %4x%5 @ %6 Hz, %7 bpp (%8 bpc x4)\n"
+                "%9")
             .arg(img.width())
             .arg(img.height())
             .arg(avgFps, 0, 'f', 2)
             .arg(sz.width())
             .arg(sz.height())
             .arg(hz, 0, 'f', 2)
-            .arg(depth));
+            .arg(bpp)
+            .arg(bpc)
+            .arg(gpuInfoStr));
+
+    // ui->labelView->setPixmap(QPixmap::fromImage(img));
 }

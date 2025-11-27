@@ -17,6 +17,8 @@ set(PROJECT_SOURCES
         mainwindow.cpp
         mainwindow.h
         mainwindow.ui
+        display_info.cpp
+        display_info.h
 )
 
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
@@ -45,6 +47,13 @@ endif()
 target_link_libraries(qt6_viewer PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
 target_link_libraries(qt6_viewer PRIVATE $<TARGET_LINKER_FILE:gcapture>)
 target_link_libraries(qt6_viewer PRIVATE gcapture)
+target_link_libraries(qt6_viewer PRIVATE Qt6::Widgets gcapture dxgi)
+
+# ---- NVAPI：用 root 定義好的 NVAPI_ROOT ----
+target_include_directories(qt6_viewer PRIVATE "${NVAPI_ROOT}/include")
+target_link_libraries(qt6_viewer PRIVATE "${NVAPI_ROOT}/lib/x64/nvapi64.lib")
+target_compile_definitions(qt6_viewer PRIVATE GCAP_ENABLE_NVAPI)
+
 
 if (MSVC)
   target_compile_options(qt6_viewer PRIVATE /utf-8)
