@@ -5,6 +5,16 @@
 
 using Microsoft::WRL::ComPtr;
 
+#ifdef _WIN32
+#ifdef GDISPLAY_BUILD
+#define GDISPLAY_API __declspec(dllexport)
+#else
+#define GDISPLAY_API __declspec(dllimport)
+#endif
+#else
+#define GDISPLAY_API
+#endif
+
 struct GpuDisplayInfo
 {
     bool valid = false;
@@ -20,7 +30,7 @@ struct GpuDisplayInfo
 // ----------------------------
 // 取得主螢幕的 GPU 顯示輸出資訊
 // ----------------------------
-GpuDisplayInfo queryPrimaryDisplayInfo();
+GDISPLAY_API GpuDisplayInfo queryPrimaryDisplayInfo();
 
 // 依據 HMONITOR 查對應螢幕的資訊
-GpuDisplayInfo queryDisplayInfoForMonitor(HMONITOR hmon);
+GDISPLAY_API GpuDisplayInfo queryDisplayInfoForMonitor(HMONITOR hmon);

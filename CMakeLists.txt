@@ -12,13 +12,40 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
 
+add_library(gdisplay SHARED
+    display_info.cpp
+    edid_reader.cpp
+)
+
+# 讓 GDISPLAY_API 變成 __declspec(dllexport)
+target_compile_definitions(gdisplay PRIVATE GDISPLAY_BUILD)
+
+# gdisplay 裡面用到 QString / QProcess / DXGI
+target_link_libraries(gdisplay
+    PRIVATE
+        Qt${QT_VERSION_MAJOR}::Widgets
+        dxgi
+)
+
+# 讓外面（qt6_viewer）include 得到這兩個 header
+target_include_directories(gdisplay
+    PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+set_target_properties(gdisplay PROPERTIES
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+)
+
 set(PROJECT_SOURCES
         main.cpp
         mainwindow.cpp
         mainwindow.h
         mainwindow.ui
-        display_info.cpp
         display_info.h
+        edid_reader.h
 )
 
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
@@ -46,8 +73,7 @@ endif()
 
 target_link_libraries(qt6_viewer PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
 target_link_libraries(qt6_viewer PRIVATE $<TARGET_LINKER_FILE:gcapture>)
-target_link_libraries(qt6_viewer PRIVATE gcapture)
-target_link_libraries(qt6_viewer PRIVATE Qt6::Widgets gcapture dxgi)
+target_link_libraries(qt6_viewer PRIVATE Qt${QT_VERSION_MAJOR}::Widgets gcapture gdisplay dxgi)
 
 # ---- NVAPI：用 root 定義好的 NVAPI_ROOT ----
 target_include_directories(qt6_viewer PRIVATE "${NVAPI_ROOT}/include")
@@ -63,6 +89,19 @@ add_custom_command(TARGET qt6_viewer POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
           $<TARGET_FILE:gcapture>
           $<TARGET_FILE_DIR:qt6_viewer>)
+
+# -----------------------------
+# Optional: copy external edid-decode.exe next to qt6_viewer.exe
+# -----------------------------
+option(EDID_DECODE_EXE "Path to a prebuilt edid-decode.exe" "")
+
+if (EDID_DECODE_EXE)
+  add_custom_command(TARGET qt6_viewer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${EDID_DECODE_EXE}"
+            $<TARGET_FILE_DIR:qt6_viewer>)
+endif()
+
 
 # Qt for iOS sets MACOSX_BUNDLE_GUI_IDENTIFIER automatically since Qt 6.1.
 # If you are developing for iOS or macOS you should consider setting an

@@ -25,6 +25,7 @@ public:
 private slots:
     void onStart();
     void onStop();
+    void onShowEdid();
     void onFrameArrived(const QImage &);
 
 private:

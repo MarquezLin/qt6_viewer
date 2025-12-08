@@ -9,6 +9,10 @@
 #include <QScreen>
 #include <QGuiApplication>
 #include "display_info.h"
+#include <QDialog>
+#include <QPlainTextEdit>
+#include <QTextEdit>
+#include "edid_reader.h"
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), ui(new Ui::MainWindow)
@@ -44,6 +48,8 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->btnStart, &QPushButton::clicked, this, &MainWindow::onStart);
     connect(ui->btnStop, &QPushButton::clicked, this, &MainWindow::onStop);
     connect(this, &MainWindow::sigFrame, this, &MainWindow::onFrameArrived, Qt::QueuedConnection);
+    if (ui->btnShowEdid)
+        connect(ui->btnShowEdid, &QPushButton::clicked, this, &MainWindow::onShowEdid);
 
     // auto *c = new QWidget;
     // setCentralWidget(c);
@@ -143,7 +149,7 @@ void MainWindow::s_ecb(gcap_status_t, const char *m, void *u)
 void MainWindow::onFrameArrived(const QImage &img)
 {
     // view_->setPixmap(QPixmap::fromImage(img).scaled(view_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    ui->labelView->setPixmap(QPixmap::fromImage(img).scaled(ui->labelView->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    // ui->labelView->setPixmap(QPixmap::fromImage(img).scaled(ui->labelView->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
 
     // 計算即時 FPS（用 pts 平滑）
     static double avgFps = 0.0;
@@ -208,4 +214,94 @@ void MainWindow::onFrameArrived(const QImage &img)
             .arg(gpuInfoStr));
 
     // ui->labelView->setPixmap(QPixmap::fromImage(img));
+}
+
+void MainWindow::onShowEdid()
+{
+#ifdef _WIN32
+    if (!windowHandle())
+    {
+        QMessageBox::warning(this, tr("EDID"), tr("No window handle available"));
+        return;
+    }
+
+    HWND hwnd = reinterpret_cast<HWND>(windowHandle()->winId());
+    EdidResult res = readEdidForWindow(hwnd);
+
+    if (!res.ok)
+    {
+        QMessageBox::warning(this, tr("EDID"),
+                             tr("Failed to read/parse EDID:\n%1").arg(res.error));
+        return;
+    }
+
+    // 把 raw EDID 轉成 hex dump
+    QString hex;
+    const QByteArray &raw = res.raw;
+    for (int i = 0; i < raw.size(); ++i)
+    {
+        if (i % 16 == 0)
+            hex += QString("\n%1: ").arg(i, 4, 16, QLatin1Char('0')).toUpper();
+
+        hex += QString("%1 ").arg(static_cast<quint8>(raw[i]), 2, 16, QLatin1Char('0')).toUpper();
+    }
+
+    // 解析 summary（highLevelText = HTML, basicText = 純文字）
+    EdidSummary sum = summarizeEdid(raw, res.decoded);
+
+    // 組成整體 HTML
+    QString html;
+
+    // 1) 高階摘要（已經是 HTML + <br>）
+    if (!sum.highLevelText.isEmpty())
+    {
+        html += sum.highLevelText;
+        html += "<br><br>";
+    }
+
+    // 2) basicText：現在 summarizeEdidBasic 已經回傳 HTML
+    if (!sum.basicText.isEmpty())
+    {
+        html += sum.basicText;
+        html += "<br><br>";
+    }
+
+    // 3) Source / Size 資訊
+    html += tr("Source: %1<br>Size: %2 bytes<br>")
+                .arg(res.sourceName.toHtmlEscaped())
+                .arg(raw.size());
+    html += "<br><br>";
+
+    // 4) Raw EDID（hex dump）
+    html += "<b>Raw EDID</b>";
+    html += hex.toHtmlEscaped().replace("\n", "<br>");
+    html += "<br><br>";
+
+    // 5) edid-decode 原始輸出
+    html += "<b>Decoded by edid-decode</b><br>";
+    if (res.decoded.isEmpty())
+    {
+        html += tr("(No output from edid-decode)");
+    }
+    else
+    {
+        html += res.decoded.toHtmlEscaped().replace("\n", "<br>");
+    }
+
+    // 顯示對話框（改用 QTextEdit + setHtml）
+    QDialog dlg(this);
+    dlg.setWindowTitle(tr("EDID Viewer"));
+    QVBoxLayout *layout = new QVBoxLayout(&dlg);
+
+    auto *edit = new QTextEdit(&dlg);
+    edit->setReadOnly(true);
+    edit->setHtml(html);
+
+    layout->addWidget(edit);
+    dlg.resize(800, 600);
+    dlg.exec();
+#else
+    QMessageBox::information(this, tr("EDID"),
+                             tr("EDID viewer is only implemented on Windows."));
+#endif
 }

@@ -160,7 +160,7 @@ static void fillColorInfoFromDesc(const DXGI_OUTPUT_DESC1 &desc, GpuDisplayInfo 
     }
 }
 
-GpuDisplayInfo queryDisplayInfoForMonitor(HMONITOR hmon)
+GDISPLAY_API GpuDisplayInfo queryDisplayInfoForMonitor(HMONITOR hmon)
 {
     GpuDisplayInfo info;
 
@@ -216,7 +216,7 @@ GpuDisplayInfo queryDisplayInfoForMonitor(HMONITOR hmon)
     return info; // 沒找到對應的螢幕
 }
 
-GpuDisplayInfo queryPrimaryDisplayInfo()
+GDISPLAY_API GpuDisplayInfo queryPrimaryDisplayInfo()
 {
     HMONITOR hmon = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
     return queryDisplayInfoForMonitor(hmon);
