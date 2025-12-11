@@ -8,6 +8,7 @@
 #include <QWindow>
 #include <QScreen>
 #include <QGuiApplication>
+#include <QDir>
 #include "display_info.h"
 #include <QDialog>
 #include <QPlainTextEdit>
@@ -18,6 +19,9 @@ MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), ui(new Ui::MainWindow)
 {
     ui->setupUi(this);
+
+    if (ui->statusbar)
+        ui->statusbar->showMessage(QStringLiteral("Record mode：Media Foundation (Sink Writer)"));
 
     ui->labelView->setMinimumSize(640, 360);
     ui->labelView->setAlignment(Qt::AlignCenter);
@@ -50,46 +54,8 @@ MainWindow::MainWindow(QWidget *parent)
     connect(this, &MainWindow::sigFrame, this, &MainWindow::onFrameArrived, Qt::QueuedConnection);
     if (ui->btnShowEdid)
         connect(ui->btnShowEdid, &QPushButton::clicked, this, &MainWindow::onShowEdid);
-
-    // auto *c = new QWidget;
-    // setCentralWidget(c);
-    // auto *lay = new QVBoxLayout(c);
-
-    // auto *row = new QWidget;
-    // auto *rlay = new QHBoxLayout(row);
-    // auto *cb = new QComboBox;
-    // auto *btnStart = new QPushButton("Start");
-    // auto *btnStop = new QPushButton("Stop");
-    // rlay->addWidget(cb);
-    // rlay->addWidget(btnStart);
-    // rlay->addWidget(btnStop);
-    // lay->addWidget(row);
-
-    // view_ = new QLabel;
-    // view_->setMinimumSize(640, 360);
-    // view_->setAlignment(Qt::AlignCenter);
-    // lay->addWidget(view_, /*stretch*/ 1);
-
-    // // enumerate devices
-    // gcap_device_info_t list[16];
-    // int n = 0;
-    // if (gcap_enumerate(list, 16, &n) == GCAP_OK)
-    // {
-    //     for (int i = 0; i < n; ++i)
-    //         cb->addItem(QString::fromUtf8(list[i].name), i);
-    // }
-    // // ★ 確保第一次就有正確的 deviceIndex_
-    // if (cb->count() > 0)
-    // {
-    //     cb->setCurrentIndex(0);
-    //     deviceIndex_ = cb->itemData(0).toInt();
-    // }
-
-    // connect(cb, &QComboBox::currentIndexChanged, this, [=](int idx)
-    //         { deviceIndex_ = cb->itemData(idx).toInt(); });
-    // connect(btnStart, &QPushButton::clicked, this, &MainWindow::onStart);
-    // connect(btnStop, &QPushButton::clicked, this, &MainWindow::onStop);
-    // connect(this, &MainWindow::sigFrame, this, &MainWindow::onFrameArrived);
+    if (ui->btnRecord)
+        connect(ui->btnRecord, &QPushButton::clicked, this, &MainWindow::onRecord);
 }
 
 MainWindow::~MainWindow()
@@ -115,6 +81,7 @@ void MainWindow::onStart()
     }
 
     gcap_profile_t p{1280, 720, 60, 1, GCAP_FMT_NV12};
+    currentProfile_ = p; // 記錄給 UI / 錄影資訊顯示使用
     gcap_set_profile(h_, &p);
     gcap_set_buffers(h_, 6, 0);
     gcap_set_callbacks(h_, &MainWindow::s_vcb, &MainWindow::s_ecb, this);
@@ -125,43 +92,182 @@ void MainWindow::onStop()
 {
     if (!h_)
         return;
+
+    if (recording_)
+    {
+        gcap_stop_recording(h_);
+        recording_ = false;
+        ui->btnRecord->setText("Record");
+    }
+
     gcap_stop(h_);
     gcap_close(h_);
     h_ = nullptr;
 }
 
+void MainWindow::onRecord()
+{
+    if (!h_)
+    {
+        QMessageBox::warning(this, "Record", "Please press Start to begin capturing the screen before recording.");
+        return;
+    }
+
+    // === 停止錄影 ===
+    if (recording_)
+    {
+        gcap_stop_recording(h_);
+        recording_ = false;
+        ui->btnRecord->setText("Record");
+        // ---- 停錄後，估算實際 bitrate 並顯示 ----
+        if (!recordPath_.isEmpty() && recordStartTime_.isValid())
+        {
+            QFileInfo fi(recordPath_);
+            qint64 sizeBytes = fi.size();
+            qint64 ms = recordStartTime_.msecsTo(QDateTime::currentDateTime());
+            double seconds = ms / 1000.0;
+            double bitrateKbps = 0.0;
+            if (seconds > 0.0)
+                bitrateKbps = (sizeBytes * 8.0 / 1000.0) / seconds; // kbps
+
+            // FPS：優先用實際測到的 avgFps_
+            double fps = (avgFps_ > 0.0)
+                             ? avgFps_
+                             : (currentProfile_.fps_den
+                                    ? (double)currentProfile_.fps_num / currentProfile_.fps_den
+                                    : (double)currentProfile_.fps_num);
+
+            // 解析度：優先用最後一幀的寬高
+            int srcW = lastFrameWidth_ > 0 ? lastFrameWidth_ : currentProfile_.width;
+            int srcH = lastFrameHeight_ > 0 ? lastFrameHeight_ : currentProfile_.height;
+
+            QString codecLabel;
+            if (currentProfile_.format == GCAP_FMT_P010)
+                codecLabel = QStringLiteral("HEVC / H.265 (input P010 10-bit)");
+            else
+                codecLabel = QStringLiteral("H.264 / AVC(input NV12 8-bit)");
+
+            if (!recordEncoderName_.isEmpty())
+                codecLabel = recordEncoderName_;
+
+            QString info = QStringLiteral(
+                               "Record done\n"
+                               "file:%1\n"
+                               "size:%2 MB\n"
+                               "Actual resolution:%3 x %4\n"
+                               "Actual FPS:%5\n"
+                               "encoder:%6\n"
+                               "bit rate : %7 kbps")
+                               .arg(recordPath_)
+                               .arg(QString::number(sizeBytes / (1024.0 * 1024.0), 'f', 2))
+                               .arg(srcW)
+                               .arg(srcH)
+                               .arg(QString::number(fps, 'f', 2))
+                               .arg(codecLabel)
+                               .arg(QString::number(bitrateKbps, 'f', 1));
+
+            QMessageBox::information(this, "Record", info);
+
+            if (ui->statusbar)
+            {
+                QString sb = QStringLiteral("Record mode:Media Foundation (Sink Writer) | file:%1 | %2 kbps")
+                                 .arg(fi.fileName())
+                                 .arg(QString::number(bitrateKbps, 'f', 1));
+                ui->statusbar->showMessage(sb);
+            }
+        }
+
+        return;
+    }
+
+    // === 開始錄影 ===
+
+    // 固定輸出資料夾：<exe>/recordings
+    QString baseDir = QCoreApplication::applicationDirPath() + "/recordings";
+    QDir().mkpath(baseDir);
+
+    // 自動檔名：capture_YYYYMMDD_HHMMSS.mp4
+    QDateTime now = QDateTime::currentDateTime();
+    QString ts = now.toString("yyyyMMdd_HHmmss");
+    QString fileName = QString("capture_%1.mp4").arg(ts);
+    QString fullPath = baseDir + "/" + fileName;
+
+    gcap_status_t st = gcap_start_recording(h_, fullPath.toUtf8().constData());
+    if (st != GCAP_OK)
+    {
+        QMessageBox::warning(this, "Record",
+                             QString("Start recording failed: %1").arg(gcap_strerror(st)));
+        return;
+    }
+
+    // ---- 錄影啟動成功，記錄資訊給之後顯示 ----
+    recording_ = true;
+    ui->btnRecord->setText("Stop Rec");
+
+    recordStartTime_ = now;
+    recordPath_ = fullPath;
+
+    // 推測目前使用的 encoder 名稱（由 pixfmt 判斷）
+    if (currentProfile_.format == GCAP_FMT_P010)
+        recordEncoderName_ = QStringLiteral("Media Foundation HEVC / H.265 Encoder(Sink Writer, P010 10-bit)");
+    else
+        recordEncoderName_ = QStringLiteral("Media Foundation H.264 / AVC Encoder(Sink Writer, NV12 8-bit)");
+
+    if (ui->statusbar)
+    {
+        double fps = currentProfile_.fps_den
+                         ? (double)currentProfile_.fps_num / currentProfile_.fps_den
+                         : (double)currentProfile_.fps_num;
+
+        // 解析度：優先用最後一幀的寬高
+        int srcW = lastFrameWidth_ > 0 ? lastFrameWidth_ : currentProfile_.width;
+        int srcH = lastFrameHeight_ > 0 ? lastFrameHeight_ : currentProfile_.height;
+
+        QString sb = QStringLiteral("Record mode : Media Foundation (Sink Writer) | Encord : %1 | %2 x %3")
+                         .arg(recordEncoderName_)
+                         .arg(srcW)
+                         .arg(srcH);
+
+        ui->statusbar->showMessage(sb);
+    }
+}
+
 void MainWindow::s_vcb(const gcap_frame_t *f, void *u)
 {
     auto *self = static_cast<MainWindow *>(u);
-    // 先存 pts 給 UI 計算 FPS
+
+    // 更新「實際來源」資訊
     self->lastFramePtsNs_ = f->pts_ns;
+    self->lastFrameWidth_ = f->width;
+    self->lastFrameHeight_ = f->height;
+
     // 這裡 f 是 BGRA 一張圖，直接包成 QImage
     QImage img((const uchar *)f->data[0], f->width, f->height, f->stride[0], QImage::Format_ARGB32);
     self->sigFrame(img.copy()); // copy 確保 thread-safe
-    // emit self->sigFrame(img.copy());
 }
+
 void MainWindow::s_ecb(gcap_status_t, const char *m, void *u)
 {
     auto *self = static_cast<MainWindow *>(u);
     QMetaObject::invokeMethod(self, [self, m]
                               { QMessageBox::warning(self, "gcapture", QString::fromUtf8(m)); });
 }
+
 void MainWindow::onFrameArrived(const QImage &img)
 {
     // view_->setPixmap(QPixmap::fromImage(img).scaled(view_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    // ui->labelView->setPixmap(QPixmap::fromImage(img).scaled(ui->labelView->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    ui->labelView->setPixmap(QPixmap::fromImage(img).scaled(ui->labelView->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
 
-    // 計算即時 FPS（用 pts 平滑）
-    static double avgFps = 0.0;
-    static uint64_t lastPts = 0;
-    if (lastPts != 0)
+    // 計算即時 FPS（用 pts 平滑，存到成員 avgFps_）
+    static uint64_t lastPtsForFps = 0;
+    if (lastPtsForFps != 0 && lastFramePtsNs_ > lastPtsForFps)
     {
-        uint64_t now = lastFramePtsNs_; // 你可以在 s_vcb 把 f->pts_ns 存進 self->lastFramePtsNs_
-        double fps = 1e9 / double(now - lastPts);
+        uint64_t delta = lastFramePtsNs_ - lastPtsForFps;
+        double fps = 1e9 / double(delta);
         if (fps > 0.0)
-            avgFps = (avgFps <= 0.0) ? fps : (avgFps * 0.9 + fps * 0.1);
+            avgFps_ = (avgFps_ <= 0.0) ? fps : (avgFps_ * 0.9 + fps * 0.1);
     }
-    lastPts = lastFramePtsNs_;
+    lastPtsForFps = lastFramePtsNs_;
 
     // 顯示輸入影像與顯示器資訊
     QScreen *scr = nullptr;
@@ -203,9 +309,9 @@ void MainWindow::onFrameArrived(const QImage &img)
         QString("Input: %1x%2 @ %3 fps\n"
                 "Desktop: %4x%5 @ %6 Hz, %7 bpp (%8 bpc x4)\n"
                 "%9")
-            .arg(img.width())
-            .arg(img.height())
-            .arg(avgFps, 0, 'f', 2)
+            .arg(lastFrameWidth_ > 0 ? lastFrameWidth_ : img.width())
+            .arg(lastFrameHeight_ > 0 ? lastFrameHeight_ : img.height())
+            .arg(avgFps_, 0, 'f', 2)
             .arg(sz.width())
             .arg(sz.height())
             .arg(hz, 0, 'f', 2)

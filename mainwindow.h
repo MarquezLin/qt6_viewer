@@ -4,6 +4,8 @@
 #include <QMainWindow>
 #include <QImage>
 #include <QLabel>
+#include <QDateTime>
+#include <QString>
 #include "../../include/gcapture.h"
 #include <cstdint>
 
@@ -25,6 +27,7 @@ public:
 private slots:
     void onStart();
     void onStop();
+    void onRecord();
     void onShowEdid();
     void onFrameArrived(const QImage &);
 
@@ -33,8 +36,19 @@ private:
     QLabel *view_;
     gcap_handle h_{};
     int deviceIndex_ = 0;
-    // ---- 新增：把每一幀的 pts 存下來，讓 UI 端能計算 FPS
-    uint64_t lastFramePtsNs_ = 0;
+    bool recording_ = false;
+
+    // ---- 實際輸入來源資訊（由每一幀 frame 更新）----
+    uint64_t lastFramePtsNs_ = 0; // 最後一幀的 pts
+    int lastFrameWidth_ = 0;      // 最後一幀寬
+    int lastFrameHeight_ = 0;     // 最後一幀高
+    double avgFps_ = 0.0;         // 平滑後的實際 FPS
+
+    // ---- 錄影相關資訊（給 UI 顯示）----
+    gcap_profile_t currentProfile_{}; // onStart 時記錄目前用的 profile
+    QDateTime recordStartTime_;       // 開始錄影時間（用來估算 bitrate）
+    QString recordPath_;              // 錄影檔完整路徑
+    QString recordEncoderName_;       // encoder 名稱（H.264/HEVC …）
 
     static void s_vcb(const gcap_frame_t *f, void *u);
     static void s_ecb(gcap_status_t c, const char *m, void *u);

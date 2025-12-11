@@ -1,6 +1,14 @@
 #include "display_info.h"
 #include <QString>
 
+static void dbgW(const std::wstring &s)
+{
+    std::wstring msg = L"[Display_info] ";
+    msg += s;
+    msg += L"\n";
+    OutputDebugStringW(msg.c_str());
+}
+
 #ifdef GCAP_ENABLE_NVAPI
 #include "nvapi.h"
 
@@ -203,10 +211,12 @@ GDISPLAY_API GpuDisplayInfo queryDisplayInfoForMonitor(HMONITOR hmon)
             info.valid = true;
 
             // 先用 DXGI 取得 BitsPerColor / DXGI ColorSpace
+            // dbgW(L"dxgi api");
             fillColorInfoFromDesc(desc1, info);
 
 #ifdef GCAP_ENABLE_NVAPI
             // 如果是 NVIDIA 顯卡，再用 NVAPI 取得「實際輸出格式」，覆寫掉部分欄位
+            // dbgW(L"Nvidia api");
             fillNvapiColorInfo(desc.DeviceName, info);
 #endif
             return info; // 找到就回傳

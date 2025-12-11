@@ -80,6 +80,11 @@ target_include_directories(qt6_viewer PRIVATE "${NVAPI_ROOT}/include")
 target_link_libraries(qt6_viewer PRIVATE "${NVAPI_ROOT}/lib/x64/nvapi64.lib")
 target_compile_definitions(qt6_viewer PRIVATE GCAP_ENABLE_NVAPI)
 
+# 讓 gdisplay 也能用 NVAPI
+target_include_directories(gdisplay PRIVATE "${NVAPI_ROOT}/include")
+target_link_libraries(gdisplay PRIVATE "${NVAPI_ROOT}/lib/x64/nvapi64.lib")
+target_compile_definitions(gdisplay PRIVATE GCAP_ENABLE_NVAPI)
+
 
 if (MSVC)
   target_compile_options(qt6_viewer PRIVATE /utf-8)

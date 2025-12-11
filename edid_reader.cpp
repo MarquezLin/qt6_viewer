@@ -1,6 +1,6 @@
 #include "edid_reader.h"
 
-#include <windows.h> // ★ 新增：為了 OutputDebugString / registry
+#include <windows.h> //為了 OutputDebugString / registry
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 
