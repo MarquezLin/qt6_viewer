@@ -50,6 +50,10 @@ private:
     QString recordPath_;              // 錄影檔完整路徑
     QString recordEncoderName_;       // encoder 名稱（H.264/HEVC …）
 
+    // ---- GPU / Adapter 選擇（給 NV12→RGBA 用）----
+    int gpuIndex_ = -1; // 對應 DXGI EnumAdapters1 的 index，-1 = default
+    QString gpuName_;   // UI 上顯示的 GPU 名稱（與 ComboBox 同步）
+
     static void s_vcb(const gcap_frame_t *f, void *u);
     static void s_ecb(gcap_status_t c, const char *m, void *u);
 signals:

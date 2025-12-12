@@ -14,21 +14,26 @@
 #include <QPlainTextEdit>
 #include <QTextEdit>
 #include "edid_reader.h"
+#ifdef _WIN32
+#include <dxgi1_2.h>
+#include <wrl.h>
+using Microsoft::WRL::ComPtr;
+#endif
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), ui(new Ui::MainWindow)
 {
     ui->setupUi(this);
 
-    if (ui->statusbar)
-        ui->statusbar->showMessage(QStringLiteral("Record mode：Media Foundation (Sink Writer)"));
+    // if (ui->statusbar)
+    //     ui->statusbar->showMessage(QStringLiteral("Record mode：Media Foundation (Sink Writer)"));
 
     ui->labelView->setMinimumSize(640, 360);
     ui->labelView->setAlignment(Qt::AlignCenter);
 
     ui->comboBackend->addItem("WinMF GPU", 1);
     ui->comboBackend->addItem("WinMF CPU", 0);
-    ui->comboBackend->addItem("DirectShow", 2);
+    // ui->comboBackend->addItem("DirectShow", 2);
 
     gcap_device_info_t list[16];
 
@@ -48,6 +53,69 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->comboDevice, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, [this](int idx)
             { deviceIndex_ = ui->comboDevice->itemData(idx).toInt(); });
+
+#ifdef _WIN32
+    // ---- 初始化 GPU ComboBox：列舉 DXGI Adapter ----
+    if (ui->comboGpu)
+    {
+        ComPtr<IDXGIFactory1> fac;
+        if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1),
+                                         reinterpret_cast<void **>(fac.GetAddressOf()))) &&
+            fac)
+        {
+            UINT idx = 0;
+            while (true)
+            {
+                ComPtr<IDXGIAdapter1> ad;
+                HRESULT hr = fac->EnumAdapters1(idx, &ad);
+                if (hr == DXGI_ERROR_NOT_FOUND)
+                    break;
+                if (FAILED(hr) || !ad)
+                {
+                    ++idx;
+                    continue;
+                }
+
+                DXGI_ADAPTER_DESC1 desc{};
+                if (SUCCEEDED(ad->GetDesc1(&desc)))
+                {
+                    if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
+                    {
+                        ++idx;
+                        continue;
+                    }
+                    QString name = QString::fromWCharArray(desc.Description);
+                    ui->comboGpu->addItem(name, static_cast<int>(idx));
+                }
+                ++idx;
+            }
+        }
+
+        if (ui->comboGpu->count() == 0)
+        {
+            // 沒成功列舉任何東西時，放一個 default 選項
+            ui->comboGpu->addItem(QStringLiteral("Default GPU (DXGI)"), -1);
+        }
+
+        ui->comboGpu->setCurrentIndex(0);
+        gpuIndex_ = ui->comboGpu->currentData().toInt();
+        gpuName_ = ui->comboGpu->currentText();
+
+        // 通知 DLL，以後 create_d3d() 要用這張 Adapter
+        gcap_set_d3d_adapter(gpuIndex_);
+
+        // 切換 GPU 時更新 adapter index
+        connect(ui->comboGpu,
+                QOverload<int>::of(&QComboBox::currentIndexChanged),
+                this,
+                [this](int idx)
+                {
+                    gpuIndex_ = ui->comboGpu->itemData(idx).toInt();
+                    gpuName_ = ui->comboGpu->itemText(idx);
+                    gcap_set_d3d_adapter(gpuIndex_);
+                });
+    }
+#endif
 
     connect(ui->btnStart, &QPushButton::clicked, this, &MainWindow::onStart);
     connect(ui->btnStop, &QPushButton::clicked, this, &MainWindow::onStop);
@@ -70,6 +138,10 @@ void MainWindow::onStart()
 
     int backend = ui->comboBackend ? ui->comboBackend->currentData().toInt() : 1;
     gcap_set_backend(backend);
+
+    // 再把目前選到的 GPU index 丟進 DLL
+    if (ui->comboGpu)
+        gcap_set_d3d_adapter(ui->comboGpu->currentData().toInt());
 
     gcap_status_t st = gcap_open(deviceIndex_, &h_);
     if (st != GCAP_OK)
@@ -305,10 +377,28 @@ void MainWindow::onFrameArrived(const QImage &img)
         gpuInfoStr = "Unable to read GPU color information";
     }
 
+    QString backendLine;
+    int backend = ui->comboBackend ? ui->comboBackend->currentData().toInt() : 1;
+    if (backend == 1)
+    {
+        backendLine = QStringLiteral("NV12→RGBA: GPU path (WinMF GPU), Adapter: %1 (index %2)")
+                          .arg(gpuName_.isEmpty() ? QStringLiteral("(default)") : gpuName_)
+                          .arg(gpuIndex_);
+    }
+    else if (backend == 0)
+    {
+        backendLine = QStringLiteral("NV12→RGBA: CPU path (WinMF CPU)");
+    }
+    else
+    {
+        backendLine = QStringLiteral("NV12→RGBA: N/A (DirectShow backend)");
+    }
+
     ui->labelinfo1->setText(
         QString("Input: %1x%2 @ %3 fps\n"
                 "Desktop: %4x%5 @ %6 Hz, %7 bpp (%8 bpc x4)\n"
-                "%9")
+                "%9\n"
+                "%10")
             .arg(lastFrameWidth_ > 0 ? lastFrameWidth_ : img.width())
             .arg(lastFrameHeight_ > 0 ? lastFrameHeight_ : img.height())
             .arg(avgFps_, 0, 'f', 2)
@@ -317,7 +407,8 @@ void MainWindow::onFrameArrived(const QImage &img)
             .arg(hz, 0, 'f', 2)
             .arg(bpp)
             .arg(bpc)
-            .arg(gpuInfoStr));
+            .arg(gpuInfoStr)
+            .arg(backendLine));
 
     // ui->labelView->setPixmap(QPixmap::fromImage(img));
 }

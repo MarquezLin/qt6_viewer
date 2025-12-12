@@ -15,31 +15,21 @@
   </property>
   <widget class="QWidget" name="centralwidget">
    <layout class="QGridLayout" name="gridLayout">
-    <item row="0" column="0">
-     <widget class="QComboBox" name="comboDevice"/>
-    </item>
-    <item row="2" column="0" colspan="3">
-     <widget class="QLabel" name="labelinfo1">
-      <property name="text">
-       <string>info1</string>
-      </property>
-     </widget>
-    </item>
     <item row="0" column="2">
-     <widget class="QPushButton" name="btnStop">
-      <property name="text">
-       <string>Stop</string>
-      </property>
-     </widget>
-    </item>
-    <item row="0" column="1">
      <widget class="QPushButton" name="btnStart">
       <property name="text">
        <string>Start</string>
       </property>
      </widget>
     </item>
-    <item row="4" column="0" colspan="3">
+    <item row="1" column="2">
+     <widget class="QPushButton" name="btnShowEdid">
+      <property name="text">
+       <string>EDID</string>
+      </property>
+     </widget>
+    </item>
+    <item row="4" column="0" colspan="4">
      <widget class="QLabel" name="labelView">
       <property name="sizePolicy">
        <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
@@ -52,25 +42,38 @@
       </property>
      </widget>
     </item>
-    <item row="1" column="0">
-     <widget class="QComboBox" name="comboBackend"/>
-    </item>
-    <item row="1" column="1">
-     <widget class="QPushButton" name="btnShowEdid">
+    <item row="2" column="0" colspan="4">
+     <widget class="QLabel" name="labelinfo1">
       <property name="text">
-       <string>EDID</string>
+       <string>info1</string>
       </property>
      </widget>
     </item>
-    <item row="1" column="2">
+    <item row="1" column="3">
      <widget class="QPushButton" name="btnRecord">
       <property name="enabled">
-       <bool>true</bool>
+       <bool>false</bool>
       </property>
       <property name="text">
        <string>Record</string>
       </property>
      </widget>
+    </item>
+    <item row="0" column="3">
+     <widget class="QPushButton" name="btnStop">
+      <property name="text">
+       <string>Stop</string>
+      </property>
+     </widget>
+    </item>
+    <item row="1" column="0">
+     <widget class="QComboBox" name="comboBackend"/>
+    </item>
+    <item row="1" column="1">
+     <widget class="QComboBox" name="comboGpu"/>
+    </item>
+    <item row="0" column="0" colspan="2">
+     <widget class="QComboBox" name="comboDevice"/>
     </item>
    </layout>
   </widget>
