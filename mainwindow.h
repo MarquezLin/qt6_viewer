@@ -6,6 +6,8 @@
 #include <QLabel>
 #include <QDateTime>
 #include <QString>
+#include <QDockWidget>
+#include <QTextEdit>
 #include "../../include/gcapture.h"
 #include <cstdint>
 
@@ -30,6 +32,9 @@ private slots:
     void onRecord();
     void onShowEdid();
     void onFrameArrived(const QImage &);
+    void onToggleDebugLog(bool checked);
+    void appendDebugLog(const QString &line);
+    void onOpenLogFolder();
 
 private:
     Ui::MainWindow *ui;
@@ -54,8 +59,14 @@ private:
     int gpuIndex_ = -1; // 對應 DXGI EnumAdapters1 的 index，-1 = default
     QString gpuName_;   // UI 上顯示的 GPU 名稱（與 ComboBox 同步）
 
+    // ---- Debug Log 視窗 ----
+    QDockWidget *debugDock_ = nullptr;
+    QTextEdit *debugText_ = nullptr;
+
     static void s_vcb(const gcap_frame_t *f, void *u);
     static void s_ecb(gcap_status_t c, const char *m, void *u);
+    // === 全專案共用的集中 log 入口（UI + DLL callback 都用這個）===
+    static void postLog(const QString &line, bool isError = false);
 signals:
     void sigFrame(const QImage &);
 };

@@ -86,8 +86,26 @@
      <height>17</height>
     </rect>
    </property>
+   <widget class="QMenu" name="menuView">
+    <property name="title">
+     <string>View</string>
+    </property>
+    <addaction name="actionDebugLog"/>
+    <addaction name="actionOpenLogFolder"/>
+   </widget>
+   <addaction name="menuView"/>
   </widget>
   <widget class="QStatusBar" name="statusbar"/>
+  <action name="actionDebugLog">
+   <property name="text">
+    <string>Debug Log</string>
+   </property>
+  </action>
+  <action name="actionOpenLogFolder">
+   <property name="text">
+    <string>Open Log Folder</string>
+   </property>
+  </action>
  </widget>
  <resources/>
  <connections/>

@@ -13,12 +13,17 @@
 #include <QDialog>
 #include <QPlainTextEdit>
 #include <QTextEdit>
+#include <QDesktopServices>
+#include <QUrl>
+#include <QDir>
 #include "edid_reader.h"
 #ifdef _WIN32
 #include <dxgi1_2.h>
 #include <wrl.h>
 using Microsoft::WRL::ComPtr;
 #endif
+
+static MainWindow *g_mainWindow = nullptr;
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), ui(new Ui::MainWindow)
@@ -30,6 +35,22 @@ MainWindow::MainWindow(QWidget *parent)
 
     ui->labelView->setMinimumSize(640, 360);
     ui->labelView->setAlignment(Qt::AlignCenter);
+
+    // --- Debug Log Dock ---
+    debugDock_ = new QDockWidget(tr("Debug Log"), this);
+    debugDock_->setObjectName("DebugLogDock"); // 重要：給 Qt 記狀態用
+    debugDock_->setAllowedAreas(Qt::BottomDockWidgetArea | Qt::RightDockWidgetArea);
+
+    debugText_ = new QTextEdit(debugDock_);
+    debugText_->setReadOnly(true);
+    debugDock_->setWidget(debugText_);
+
+    addDockWidget(Qt::BottomDockWidgetArea, debugDock_);
+    debugDock_->hide(); // 預設不顯示
+
+    // --- Menu action ---
+    ui->actionDebugLog->setCheckable(true);
+    ui->actionDebugLog->setChecked(false);
 
     ui->comboBackend->addItem("WinMF GPU", 1);
     ui->comboBackend->addItem("WinMF CPU", 0);
@@ -120,14 +141,27 @@ MainWindow::MainWindow(QWidget *parent)
     connect(ui->btnStart, &QPushButton::clicked, this, &MainWindow::onStart);
     connect(ui->btnStop, &QPushButton::clicked, this, &MainWindow::onStop);
     connect(this, &MainWindow::sigFrame, this, &MainWindow::onFrameArrived, Qt::QueuedConnection);
+    connect(ui->actionDebugLog, &QAction::toggled, this, &MainWindow::onToggleDebugLog);
+    connect(debugDock_, &QDockWidget::visibilityChanged, ui->actionDebugLog, &QAction::setChecked);
     if (ui->btnShowEdid)
         connect(ui->btnShowEdid, &QPushButton::clicked, this, &MainWindow::onShowEdid);
     if (ui->btnRecord)
         connect(ui->btnRecord, &QPushButton::clicked, this, &MainWindow::onRecord);
+    if (ui->actionOpenLogFolder)
+        connect(ui->actionOpenLogFolder, &QAction::triggered, this, &MainWindow::onOpenLogFolder);
+
+    g_mainWindow = this;
+
+    // 印出 log 檔路徑（給外部測試用）
+    const QString logPath = qApp ? qApp->property("logPath").toString() : QString();
+    if (!logPath.isEmpty())
+        MainWindow::postLog(QStringLiteral("Log file: %1").arg(logPath));
 }
 
 MainWindow::~MainWindow()
 {
+    if (g_mainWindow == this)
+        g_mainWindow = nullptr;
     delete ui;
 }
 
@@ -152,9 +186,8 @@ void MainWindow::onStart()
         return;
     }
 
-    gcap_profile_t p{1280, 720, 60, 1, GCAP_FMT_NV12};
-    currentProfile_ = p; // 記錄給 UI / 錄影資訊顯示使用
-    gcap_set_profile(h_, &p);
+    // OBS-style: Device Default，不強制指定解析度
+    currentProfile_ = {};
     gcap_set_buffers(h_, 6, 0);
     gcap_set_callbacks(h_, &MainWindow::s_vcb, &MainWindow::s_ecb, this);
     gcap_start(h_);
@@ -175,6 +208,28 @@ void MainWindow::onStop()
     gcap_stop(h_);
     gcap_close(h_);
     h_ = nullptr;
+}
+
+void MainWindow::onOpenLogFolder()
+{
+    // main.cpp 在啟動時已把 logPath 存在 qApp property
+    const QString logFile = qApp ? qApp->property("logPath").toString()
+                                 : QString();
+
+    if (!logFile.isEmpty())
+    {
+        const QFileInfo fi(logFile);
+        QDesktopServices::openUrl(
+            QUrl::fromLocalFile(fi.absolutePath()));
+        return;
+    }
+
+    // fallback：<exe>/logs
+    const QString fallback =
+        QCoreApplication::applicationDirPath() + "/logs";
+
+    QDesktopServices::openUrl(
+        QUrl::fromLocalFile(QDir(fallback).absolutePath()));
 }
 
 void MainWindow::onRecord()
@@ -318,11 +373,33 @@ void MainWindow::s_vcb(const gcap_frame_t *f, void *u)
     self->sigFrame(img.copy()); // copy 確保 thread-safe
 }
 
-void MainWindow::s_ecb(gcap_status_t, const char *m, void *u)
+void MainWindow::s_ecb(gcap_status_t c, const char *m, void *u)
 {
-    auto *self = static_cast<MainWindow *>(u);
-    QMetaObject::invokeMethod(self, [self, m]
-                              { QMessageBox::warning(self, "gcapture", QString::fromUtf8(m)); });
+    Q_UNUSED(u);
+
+    const QByteArray ba = m ? QByteArray(m) : QByteArray();
+
+    // ecb_ 訊息可能是 UTF-8，也可能是 Windows ACP（例如含 hr_msg 的中文）
+    QString msg = QString::fromUtf8(ba);
+    if (msg.contains(QChar(0xFFFD))) // UTF-8 解碼失敗常會出現替代字元
+        msg = QString::fromLocal8Bit(ba);
+
+    // === 先進集中 log（UI + 檔案）===
+    MainWindow::postLog(
+        QStringLiteral("[gcapture][%1] %2").arg(int(c)).arg(msg),
+        c != GCAP_OK);
+
+    // === 只有錯誤才跳視窗 ===
+    if (c != GCAP_OK && g_mainWindow)
+    {
+        QMetaObject::invokeMethod(
+            g_mainWindow,
+            [msg]
+            {
+                QMessageBox::warning(nullptr, "gcapture", msg);
+            },
+            Qt::QueuedConnection);
+    }
 }
 
 void MainWindow::onFrameArrived(const QImage &img)
@@ -395,7 +472,7 @@ void MainWindow::onFrameArrived(const QImage &img)
     }
 
     ui->labelinfo1->setText(
-        QString("Input: %1x%2 @ %3 fps\n"
+        QString("Video Format: %1x%2 @ %3 fps(Device Output)\n"
                 "Desktop: %4x%5 @ %6 Hz, %7 bpp (%8 bpc x4)\n"
                 "%9\n"
                 "%10")
@@ -411,6 +488,14 @@ void MainWindow::onFrameArrived(const QImage &img)
             .arg(backendLine));
 
     // ui->labelView->setPixmap(QPixmap::fromImage(img));
+}
+
+void MainWindow::onToggleDebugLog(bool checked)
+{
+    if (!debugDock_)
+        return;
+
+    debugDock_->setVisible(checked);
 }
 
 void MainWindow::onShowEdid()
@@ -501,4 +586,32 @@ void MainWindow::onShowEdid()
     QMessageBox::information(this, tr("EDID"),
                              tr("EDID viewer is only implemented on Windows."));
 #endif
+}
+
+void MainWindow::postLog(const QString &line, bool isError)
+{
+    // 1) 寫到檔案（透過 Qt message handler）
+    if (isError)
+        qWarning().noquote() << line;
+    else
+        qInfo().noquote() << line;
+
+    // 2) 同時送到 UI（若存在）
+    if (g_mainWindow)
+    {
+        QMetaObject::invokeMethod(
+            g_mainWindow,
+            "appendDebugLog",
+            Qt::QueuedConnection,
+            Q_ARG(QString, line));
+    }
+}
+
+void MainWindow::appendDebugLog(const QString &line)
+{
+    if (!debugText_)
+        return;
+
+    const QString ts = QDateTime::currentDateTime().toString("HH:mm:ss.zzz");
+    debugText_->append(QStringLiteral("[%1] %2").arg(ts, line));
 }
