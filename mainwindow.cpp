@@ -149,6 +149,12 @@ MainWindow::MainWindow(QWidget *parent)
         connect(ui->btnRecord, &QPushButton::clicked, this, &MainWindow::onRecord);
     if (ui->actionOpenLogFolder)
         connect(ui->actionOpenLogFolder, &QAction::triggered, this, &MainWindow::onOpenLogFolder);
+    if (ui->actionOpenSnapshot)
+        connect(ui->actionOpenSnapshot, &QAction::triggered, this, &MainWindow::onOpenSnapshot);
+    if (ui->actionInputInfo)
+        connect(ui->actionInputInfo, &QAction::triggered, this, &MainWindow::onShowInputInfo);
+    if (ui->btnSnapshot)
+        connect(ui->btnSnapshot, &QPushButton::clicked, this, &MainWindow::onSnapshot);
 
     g_mainWindow = this;
 
@@ -230,6 +236,18 @@ void MainWindow::onOpenLogFolder()
 
     QDesktopServices::openUrl(
         QUrl::fromLocalFile(QDir(fallback).absolutePath()));
+}
+
+void MainWindow::onOpenSnapshot()
+{
+    // 快照輸出資料夾：<exe>/snapshots（跟 onSnapshot() 一致）
+    QString baseDir = QCoreApplication::applicationDirPath() + "/snapshots";
+
+    QDir dir(baseDir);
+    if (!dir.exists())
+        QDir().mkpath(baseDir);
+
+    QDesktopServices::openUrl(QUrl::fromLocalFile(dir.absolutePath()));
 }
 
 void MainWindow::onRecord()
@@ -368,6 +386,17 @@ void MainWindow::s_vcb(const gcap_frame_t *f, void *u)
     self->lastFrameWidth_ = f->width;
     self->lastFrameHeight_ = f->height;
 
+    // FPS：集中在 callback 算（避免 UI thread 又算一次造成重複/不一致）
+    static uint64_t lastPtsForFps = 0;
+    if (lastPtsForFps != 0 && self->lastFramePtsNs_ > lastPtsForFps)
+    {
+        uint64_t delta = self->lastFramePtsNs_ - lastPtsForFps;
+        double fps = 1e9 / double(delta);
+        if (fps > 0.0)
+            self->avgFps_ = (self->avgFps_ <= 0.0) ? fps : (self->avgFps_ * 0.9 + fps * 0.1);
+    }
+    lastPtsForFps = self->lastFramePtsNs_;
+
     // 這裡 f 是 BGRA 一張圖，直接包成 QImage
     QImage img((const uchar *)f->data[0], f->width, f->height, f->stride[0], QImage::Format_ARGB32);
     self->sigFrame(img.copy()); // copy 確保 thread-safe
@@ -404,19 +433,71 @@ void MainWindow::s_ecb(gcap_status_t c, const char *m, void *u)
 
 void MainWindow::onFrameArrived(const QImage &img)
 {
+    // ---- Capture card properties (OBS-like) ----
+    if (h_)
+    {
+        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+        // props 不需要每幀查，一秒查一次就好
+        if (nowMs - lastPropsQueryMs_ > 1000)
+        {
+            lastPropsQueryMs_ = nowMs;
+
+            gcap_device_props_t props{};
+            if (gcap_get_device_props(h_, &props) == GCAP_OK)
+            {
+                lastCapturePropsText_ =
+                    QString("=== Capture Device Properties ===\n"
+                            "Driver Version: %1\n"
+                            "Firmware Version: %2\n"
+                            "Serial Number: %3")
+                        .arg(QString::fromUtf8(props.driver_version))
+                        .arg(QString::fromUtf8(props.firmware_version))
+                        .arg(QString::fromUtf8(props.serial_number));
+            }
+        }
+    }
+
+    // ---- Negotiated input signal (from DLL) ----
+    QString sigLine;
+    if (h_)
+    {
+        gcap_signal_status_t sig{};
+        if (gcap_get_signal_status(h_, &sig) == GCAP_OK)
+        {
+            auto pixName = [&](gcap_pixfmt_t f) -> QString
+            {
+                switch (f)
+                {
+                case GCAP_FMT_NV12:
+                    return "NV12";
+                case GCAP_FMT_YUY2:
+                    return "YUY2";
+                case GCAP_FMT_P010:
+                    return "P010";
+                case GCAP_FMT_ARGB:
+                    return "ARGB";
+                case GCAP_FMT_V210:
+                    return "V210";
+                case GCAP_FMT_R210:
+                    return "R210";
+                default:
+                    return "Unknown";
+                }
+            };
+
+            const double fps = (sig.fps_den > 0) ? (double)sig.fps_num / (double)sig.fps_den : 0.0;
+            sigLine = QString("Input Signal: %1x%2 @ %3 fps, %4, %5-bit")
+                          .arg(sig.width)
+                          .arg(sig.height)
+                          .arg(fps, 0, 'f', 2)
+                          .arg(pixName(sig.pixfmt))
+                          .arg(sig.bit_depth > 0 ? sig.bit_depth : 0);
+        }
+    }
+
+    lastFrameImage_ = img;
     // view_->setPixmap(QPixmap::fromImage(img).scaled(view_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
     ui->labelView->setPixmap(QPixmap::fromImage(img).scaled(ui->labelView->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-
-    // 計算即時 FPS（用 pts 平滑，存到成員 avgFps_）
-    static uint64_t lastPtsForFps = 0;
-    if (lastPtsForFps != 0 && lastFramePtsNs_ > lastPtsForFps)
-    {
-        uint64_t delta = lastFramePtsNs_ - lastPtsForFps;
-        double fps = 1e9 / double(delta);
-        if (fps > 0.0)
-            avgFps_ = (avgFps_ <= 0.0) ? fps : (avgFps_ * 0.9 + fps * 0.1);
-    }
-    lastPtsForFps = lastFramePtsNs_;
 
     // 顯示輸入影像與顯示器資訊
     QScreen *scr = nullptr;
@@ -471,23 +552,109 @@ void MainWindow::onFrameArrived(const QImage &img)
         backendLine = QStringLiteral("NV12→RGBA: N/A (DirectShow backend)");
     }
 
-    ui->labelinfo1->setText(
-        QString("Video Format: %1x%2 @ %3 fps(Device Output)\n"
-                "Desktop: %4x%5 @ %6 Hz, %7 bpp (%8 bpc x4)\n"
-                "%9\n"
-                "%10")
-            .arg(lastFrameWidth_ > 0 ? lastFrameWidth_ : img.width())
-            .arg(lastFrameHeight_ > 0 ? lastFrameHeight_ : img.height())
-            .arg(avgFps_, 0, 'f', 2)
-            .arg(sz.width())
-            .arg(sz.height())
-            .arg(hz, 0, 'f', 2)
-            .arg(bpp)
-            .arg(bpc)
-            .arg(gpuInfoStr)
-            .arg(backendLine));
+    // ---- build info text safely (no QString::arg mismatch) ----
+    QStringList lines;
+
+    // 1) Input signal from DLL (negotiated)
+    if (!sigLine.isEmpty())
+        lines << sigLine;
+    else
+        lines << "Input Signal: (unknown)";
+
+    // 2) Current video frame (device output / rendered)
+    lines << QString("Video Format: %1x%2 @ %3 fps(Device Output)")
+                 .arg(lastFrameWidth_ > 0 ? lastFrameWidth_ : img.width())
+                 .arg(lastFrameHeight_ > 0 ? lastFrameHeight_ : img.height())
+                 .arg(avgFps_, 0, 'f', 2);
+
+    // 3) Desktop info (monitor)
+    lines << QString("Desktop: %1x%2 @ %3 Hz, %4 bpp")
+                 .arg(sz.width())
+                 .arg(sz.height())
+                 .arg(hz, 0, 'f', 2)
+                 .arg(bpp);
+
+    // 4) GPU / NVAPI / colorspace line(s)
+    if (!gpuInfoStr.isEmpty())
+        lines << gpuInfoStr;
+
+    // 5) Backend / pipeline line
+    if (!backendLine.isEmpty())
+        lines << backendLine;
+
+    // 6) Capture device properties (driver/fw/sn) (queried 1Hz)
+    if (!lastCapturePropsText_.isEmpty())
+        lines << "" << lastCapturePropsText_; // blank line before block
+
+    lastInfoText_ = lines.join("\n");
+
+    // // 如果你的 InputInfoDialog 是用 setText / setPlainText，維持原本呼叫即可
+    // if (ui->labelinfo1)
+    //     ui->labelinfo1->setText(lastInfoText_);
 
     // ui->labelView->setPixmap(QPixmap::fromImage(img));
+}
+
+void MainWindow::onSnapshot()
+{
+    // 1) 檢查目前有沒有任何一張 frame
+    if (lastFrameImage_.isNull())
+    {
+        QMessageBox::information(this, "Snapshot",
+                                 "There is currently no screenshot available (please start capturing first).");
+        return;
+    }
+
+    // 2) 固定輸出資料夾：<exe>/snapshots
+    QString baseDir = QCoreApplication::applicationDirPath() + "/snapshots";
+    QDir().mkpath(baseDir);
+
+    // 3) 自動檔名：snapshot_YYYYMMDD_HHMMSS_zzz.png
+    QDateTime now = QDateTime::currentDateTime();
+    QString ts = now.toString("yyyyMMdd_HHmmss_zzz");
+    QString fileName = QString("snapshot_%1.png").arg(ts);
+    QString fullPath = baseDir + "/" + fileName;
+
+    // 4) 存成 PNG（無損，適合擷取畫面）
+    bool ok = lastFrameImage_.save(fullPath, "PNG");
+    if (!ok)
+    {
+        QMessageBox::warning(this, "Snapshot",
+                             QString("Snapshot storage failed:%1").arg(fullPath));
+        return;
+    }
+
+    // 5) UI 提示（狀態列＋訊息）
+    if (ui->statusbar)
+    {
+        ui->statusbar->showMessage(
+            QStringLiteral("Snapshot saved: %1").arg(fileName),
+            5000); // 顯示 5 秒
+    }
+
+    // 如果你不想跳視窗，可以把這段拿掉
+    QMessageBox::information(this, "Snapshot",
+                             QString("Snapshot already saved:\n%1").arg(fullPath));
+}
+
+void MainWindow::onShowInputInfo()
+{
+    // 第一次打開時建一個 Dialog，之後就重用
+    if (!infoDlg_)
+    {
+        infoDlg_ = new inputinfodialog(this);
+        infoDlg_->setWindowTitle(tr("Input Signal Info"));
+        // 如果不想關掉就刪除物件，可以加：
+        // infoDlg_->setAttribute(Qt::WA_DeleteOnClose, false);
+    }
+
+    // 把目前最新的資訊丟進去
+    infoDlg_->setInfoText(lastInfoText_);
+
+    // 顯示成「非 modal」的小視窗（可以一邊看畫面一邊開著）
+    infoDlg_->show();
+    infoDlg_->raise();
+    infoDlg_->activateWindow();
 }
 
 void MainWindow::onToggleDebugLog(bool checked)

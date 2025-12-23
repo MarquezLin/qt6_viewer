@@ -11,7 +11,6 @@
 #include <QDir>
 
 #include <QRegularExpression>
-#include <QSet>
 #include <algorithm>
 
 #include <string>

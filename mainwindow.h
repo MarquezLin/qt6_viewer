@@ -10,6 +10,7 @@
 #include <QTextEdit>
 #include "../../include/gcapture.h"
 #include <cstdint>
+#include "inputinfodialog.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui
@@ -17,6 +18,8 @@ namespace Ui
     class MainWindow;
 }
 QT_END_NAMESPACE
+
+class inputinfodialog;
 
 class MainWindow : public QMainWindow
 {
@@ -35,6 +38,9 @@ private slots:
     void onToggleDebugLog(bool checked);
     void appendDebugLog(const QString &line);
     void onOpenLogFolder();
+    void onOpenSnapshot();
+    void onShowInputInfo();
+    void onSnapshot();
 
 private:
     Ui::MainWindow *ui;
@@ -54,6 +60,7 @@ private:
     QDateTime recordStartTime_;       // 開始錄影時間（用來估算 bitrate）
     QString recordPath_;              // 錄影檔完整路徑
     QString recordEncoderName_;       // encoder 名稱（H.264/HEVC …）
+    QImage lastFrameImage_;
 
     // ---- GPU / Adapter 選擇（給 NV12→RGBA 用）----
     int gpuIndex_ = -1; // 對應 DXGI EnumAdapters1 的 index，-1 = default
@@ -67,6 +74,12 @@ private:
     static void s_ecb(gcap_status_t c, const char *m, void *u);
     // === 全專案共用的集中 log 入口（UI + DLL callback 都用這個）===
     static void postLog(const QString &line, bool isError = false);
+
+    inputinfodialog *infoDlg_ = nullptr;
+    QString lastInfoText_;
+    QString lastCapturePropsText_;
+    qint64 lastPropsQueryMs_ = 0;
+
 signals:
     void sigFrame(const QImage &);
 };
