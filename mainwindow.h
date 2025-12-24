@@ -11,6 +11,9 @@
 #include "../../include/gcapture.h"
 #include <cstdint>
 #include "inputinfodialog.h"
+#include "displayinfodialog.h"
+#include "info/capture_device_info.h"
+#include "info/display_output_info.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui
@@ -40,6 +43,7 @@ private slots:
     void onOpenLogFolder();
     void onOpenSnapshot();
     void onShowInputInfo();
+    void onShowDisplayInfo();
     void onSnapshot();
 
 private:
@@ -76,8 +80,12 @@ private:
     static void postLog(const QString &line, bool isError = false);
 
     inputinfodialog *infoDlg_ = nullptr;
+    DisplayInfoDialog *DpinfoDlg_ = nullptr;
     QString lastInfoText_;
     QString lastCapturePropsText_;
+    CaptureDeviceInfo captureInfo_;
+    DisplayOutputInfo displayInfo_;
+
     qint64 lastPropsQueryMs_ = 0;
 
 signals:

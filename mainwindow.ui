@@ -101,6 +101,7 @@
     <addaction name="actionOpenLogFolder"/>
     <addaction name="actionOpenSnapshot"/>
     <addaction name="actionInputInfo"/>
+    <addaction name="actionDisplayInfo"/>
    </widget>
    <addaction name="menuView"/>
   </widget>
@@ -123,6 +124,11 @@
   <action name="actionOpenSnapshot">
    <property name="text">
     <string>Open Snapshot</string>
+   </property>
+  </action>
+  <action name="actionDisplayInfo">
+   <property name="text">
+    <string>Display Info</string>
    </property>
   </action>
  </widget>

@@ -153,6 +153,8 @@ MainWindow::MainWindow(QWidget *parent)
         connect(ui->actionOpenSnapshot, &QAction::triggered, this, &MainWindow::onOpenSnapshot);
     if (ui->actionInputInfo)
         connect(ui->actionInputInfo, &QAction::triggered, this, &MainWindow::onShowInputInfo);
+    if (ui->actionDisplayInfo)
+        connect(ui->actionDisplayInfo, &QAction::triggered, this, &MainWindow::onShowDisplayInfo);
     if (ui->btnSnapshot)
         connect(ui->btnSnapshot, &QPushButton::clicked, this, &MainWindow::onSnapshot);
 
@@ -433,11 +435,27 @@ void MainWindow::s_ecb(gcap_status_t c, const char *m, void *u)
 
 void MainWindow::onFrameArrived(const QImage &img)
 {
-    // ---- Capture card properties (OBS-like) ----
+    lastFrameImage_ = img;
+
+    // 1. Render
+    ui->labelView->setPixmap(
+        QPixmap::fromImage(img).scaled(
+            ui->labelView->size(),
+            Qt::KeepAspectRatio,
+            Qt::SmoothTransformation));
+
+    // 2. Capture device signal (every frame)
     if (h_)
     {
-        const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-        // props 不需要每幀查，一秒查一次就好
+        gcap_signal_status_t sig{};
+        if (gcap_get_signal_status(h_, &sig) == GCAP_OK)
+            captureInfo_.signal = sig;
+    }
+
+    // 3. Capture device properties (1 Hz)
+    if (h_)
+    {
+        qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
         if (nowMs - lastPropsQueryMs_ > 1000)
         {
             lastPropsQueryMs_ = nowMs;
@@ -445,154 +463,77 @@ void MainWindow::onFrameArrived(const QImage &img)
             gcap_device_props_t props{};
             if (gcap_get_device_props(h_, &props) == GCAP_OK)
             {
-                lastCapturePropsText_ =
-                    QString("=== Capture Device Properties ===\n"
-                            "Driver Version: %1\n"
-                            "Firmware Version: %2\n"
-                            "Serial Number: %3")
-                        .arg(QString::fromUtf8(props.driver_version))
-                        .arg(QString::fromUtf8(props.firmware_version))
-                        .arg(QString::fromUtf8(props.serial_number));
+                captureInfo_.driverVersion = QString::fromUtf8(props.driver_version);
+                captureInfo_.firmwareVersion = QString::fromUtf8(props.firmware_version);
+                captureInfo_.serialNumber = QString::fromUtf8(props.serial_number);
             }
         }
     }
 
-    // ---- Negotiated input signal (from DLL) ----
-    QString sigLine;
-    if (h_)
-    {
-        gcap_signal_status_t sig{};
-        if (gcap_get_signal_status(h_, &sig) == GCAP_OK)
-        {
-            auto pixName = [&](gcap_pixfmt_t f) -> QString
-            {
-                switch (f)
-                {
-                case GCAP_FMT_NV12:
-                    return "NV12";
-                case GCAP_FMT_YUY2:
-                    return "YUY2";
-                case GCAP_FMT_P010:
-                    return "P010";
-                case GCAP_FMT_ARGB:
-                    return "ARGB";
-                case GCAP_FMT_V210:
-                    return "V210";
-                case GCAP_FMT_R210:
-                    return "R210";
-                default:
-                    return "Unknown";
-                }
-            };
+    // 4. Display / output info
+    displayInfo_.video.size = img.size();
+    displayInfo_.video.fps = avgFps_;
 
-            const double fps = (sig.fps_den > 0) ? (double)sig.fps_num / (double)sig.fps_den : 0.0;
-            sigLine = QString("Input Signal: %1x%2 @ %3 fps, %4, %5-bit")
-                          .arg(sig.width)
-                          .arg(sig.height)
-                          .arg(fps, 0, 'f', 2)
-                          .arg(pixName(sig.pixfmt))
-                          .arg(sig.bit_depth > 0 ? sig.bit_depth : 0);
+    QScreen *scr = windowHandle() ? windowHandle()->screen()
+                                  : QGuiApplication::primaryScreen();
+    if (scr)
+    {
+        displayInfo_.desktop.size = scr->size();
+        displayInfo_.desktop.hz = scr->refreshRate();
+        displayInfo_.desktop.bpp = scr->depth();
+    }
+    else
+    {
+        displayInfo_.desktop = {}; // reset
+    }
+
+    // ---- Output color info (DXGI/NVAPI) ----
+    // 你專案已有：queryDisplayInfoForMonitor(hmon) -> GpuDisplayInfo
+    displayInfo_.color = {}; // reset
+
+    if (windowHandle())
+    {
+        HWND hwnd = reinterpret_cast<HWND>(windowHandle()->winId());
+        HMONITOR hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+
+        GpuDisplayInfo gpu = queryDisplayInfoForMonitor(hmon);
+        if (gpu.valid)
+        {
+            displayInfo_.color.valid = true;
+            displayInfo_.color.bitsPerColor = gpu.bitsPerColor;
+            displayInfo_.color.colorFormat = gpu.colorSpaceStr;
+            displayInfo_.color.dynamicRange = gpu.dynamicRangeStr;
+            displayInfo_.color.colorSpaceHdr = gpu.gamutStr;
         }
     }
 
-    lastFrameImage_ = img;
-    // view_->setPixmap(QPixmap::fromImage(img).scaled(view_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    ui->labelView->setPixmap(QPixmap::fromImage(img).scaled(ui->labelView->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
-
-    // 顯示輸入影像與顯示器資訊
-    QScreen *scr = nullptr;
-    if (auto *w = windowHandle())
-        scr = w->screen();
-    if (!scr)
-        scr = QGuiApplication::primaryScreen();
-
-    const QSize sz = scr ? scr->size() : QSize();
-    const double hz = scr && scr->refreshRate() > 0 ? scr->refreshRate() : 60.0;
-    const int bpp = scr ? scr->depth() : 32;
-    const int bpc = (bpp >= 24) ? bpp / 4 : bpp / 3;
-
-    // --- 再用 WinAPI + DXGI 查「這個視窗實際在哪個螢幕輸出」 ---
-    HWND hwnd = reinterpret_cast<HWND>(this->windowHandle()->winId());
-    HMONITOR hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-
-    GpuDisplayInfo gpu = queryDisplayInfoForMonitor(hmon);
-
-    QString gpuInfoStr;
-    if (gpu.valid)
-    {
-        gpuInfoStr = QString(
-                         "Output Color Depth: %1 bpc\n"
-                         "Output Color Format: %2\n"
-                         "Output Dynamic Range: %3\n"
-                         "Color Space / HDR: %4")
-                         .arg(gpu.bitsPerColor)
-                         .arg(gpu.colorSpaceStr)
-                         .arg(gpu.dynamicRangeStr)
-                         .arg(gpu.gamutStr);
-    }
-    else
-    {
-        gpuInfoStr = "Unable to read GPU color information";
-    }
-
-    QString backendLine;
+    // ---- Pipeline (runtime state) ----
+    displayInfo_.pipe = {};
     int backend = ui->comboBackend ? ui->comboBackend->currentData().toInt() : 1;
+
     if (backend == 1)
     {
-        backendLine = QStringLiteral("NV12→RGBA: GPU path (WinMF GPU), Adapter: %1 (index %2)")
-                          .arg(gpuName_.isEmpty() ? QStringLiteral("(default)") : gpuName_)
-                          .arg(gpuIndex_);
+        displayInfo_.pipe.path = DisplayOutputInfo::Pipeline::Path::WinMFGpu;
+        displayInfo_.pipe.adapterName = gpuName_;
+        displayInfo_.pipe.adapterIndex = gpuIndex_;
     }
     else if (backend == 0)
     {
-        backendLine = QStringLiteral("NV12→RGBA: CPU path (WinMF CPU)");
+        displayInfo_.pipe.path = DisplayOutputInfo::Pipeline::Path::WinMFCpu;
     }
     else
     {
-        backendLine = QStringLiteral("NV12→RGBA: N/A (DirectShow backend)");
+        displayInfo_.pipe.path = DisplayOutputInfo::Pipeline::Path::DirectShow;
     }
 
-    // ---- build info text safely (no QString::arg mismatch) ----
-    QStringList lines;
+    // 5. Update dialogs
+    if (infoDlg_)
+        infoDlg_->setInfoText(
+            formatCaptureDeviceInfo(captureInfo_, avgFps_));
 
-    // 1) Input signal from DLL (negotiated)
-    if (!sigLine.isEmpty())
-        lines << sigLine;
-    else
-        lines << "Input Signal: (unknown)";
-
-    // 2) Current video frame (device output / rendered)
-    lines << QString("Video Format: %1x%2 @ %3 fps(Device Output)")
-                 .arg(lastFrameWidth_ > 0 ? lastFrameWidth_ : img.width())
-                 .arg(lastFrameHeight_ > 0 ? lastFrameHeight_ : img.height())
-                 .arg(avgFps_, 0, 'f', 2);
-
-    // 3) Desktop info (monitor)
-    lines << QString("Desktop: %1x%2 @ %3 Hz, %4 bpp")
-                 .arg(sz.width())
-                 .arg(sz.height())
-                 .arg(hz, 0, 'f', 2)
-                 .arg(bpp);
-
-    // 4) GPU / NVAPI / colorspace line(s)
-    if (!gpuInfoStr.isEmpty())
-        lines << gpuInfoStr;
-
-    // 5) Backend / pipeline line
-    if (!backendLine.isEmpty())
-        lines << backendLine;
-
-    // 6) Capture device properties (driver/fw/sn) (queried 1Hz)
-    if (!lastCapturePropsText_.isEmpty())
-        lines << "" << lastCapturePropsText_; // blank line before block
-
-    lastInfoText_ = lines.join("\n");
-
-    // // 如果你的 InputInfoDialog 是用 setText / setPlainText，維持原本呼叫即可
-    // if (ui->labelinfo1)
-    //     ui->labelinfo1->setText(lastInfoText_);
-
-    // ui->labelView->setPixmap(QPixmap::fromImage(img));
+    if (DpinfoDlg_)
+        DpinfoDlg_->setInfoText(
+            formatDisplayOutputInfo(displayInfo_));
 }
 
 void MainWindow::onSnapshot()
@@ -655,6 +596,24 @@ void MainWindow::onShowInputInfo()
     infoDlg_->show();
     infoDlg_->raise();
     infoDlg_->activateWindow();
+}
+
+void MainWindow::onShowDisplayInfo()
+{
+    // 第一次打開時建一個 Dialog，之後就重用
+    if (!DpinfoDlg_)
+    {
+        DpinfoDlg_ = new DisplayInfoDialog(this);
+        DpinfoDlg_->setWindowTitle(tr("Display Info"));
+    }
+
+    // 把目前最新的資訊丟進去
+    DpinfoDlg_->setInfoText(lastInfoText_);
+
+    // 顯示成「非 modal」的小視窗（可以一邊看畫面一邊開著）
+    DpinfoDlg_->show();
+    DpinfoDlg_->raise();
+    DpinfoDlg_->activateWindow();
 }
 
 void MainWindow::onToggleDebugLog(bool checked)

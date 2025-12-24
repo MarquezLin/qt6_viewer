@@ -15,6 +15,7 @@ find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
 add_library(gdisplay SHARED
     display_info.cpp
     edid_reader.cpp
+
 )
 
 # 讓 GDISPLAY_API 變成 __declspec(dllexport)
@@ -46,6 +47,11 @@ set(PROJECT_SOURCES
         mainwindow.ui
         display_info.h
         edid_reader.h
+        info/display_output_info.h
+        info/display_output_info.cpp
+        info/capture_device_info.h
+        info/capture_device_info.cpp
+
 )
 
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
@@ -53,6 +59,7 @@ if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
         MANUAL_FINALIZATION
         ${PROJECT_SOURCES}
         inputinfodialog.h inputinfodialog.cpp inputinfodialog.ui
+        displayinfodialog.h displayinfodialog.cpp displayinfodialog.ui
     )
 # Define target properties for Android with Qt 6 as:
 #    set_property(TARGET qt6_viewer APPEND PROPERTY QT_ANDROID_PACKAGE_SOURCE_DIR
