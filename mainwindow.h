@@ -65,6 +65,7 @@ private:
     QString recordPath_;              // 錄影檔完整路徑
     QString recordEncoderName_;       // encoder 名稱（H.264/HEVC …）
     QImage lastFrameImage_;
+    QString recordAudioDeviceIdUtf8_;
 
     // ---- GPU / Adapter 選擇（給 NV12→RGBA 用）----
     int gpuIndex_ = -1; // 對應 DXGI EnumAdapters1 的 index，-1 = default

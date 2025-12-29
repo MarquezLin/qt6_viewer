@@ -339,6 +339,12 @@ void MainWindow::onRecord()
     QString fileName = QString("capture_%1.mp4").arg(ts);
     QString fullPath = baseDir + "/" + fileName;
 
+    qDebug() << "[Record] apply audio id=" << recordAudioDeviceIdUtf8_;
+    if (recordAudioDeviceIdUtf8_.isEmpty())
+        gcap_set_recording_audio_device(h_, nullptr); // default
+    else
+        gcap_set_recording_audio_device(h_, recordAudioDeviceIdUtf8_.toUtf8().constData());
+
     gcap_status_t st = gcap_start_recording(h_, fullPath.toUtf8().constData());
     if (st != GCAP_OK)
     {
@@ -587,6 +593,10 @@ void MainWindow::onShowInputInfo()
         infoDlg_->setWindowTitle(tr("Input Signal Info"));
         // 如果不想關掉就刪除物件，可以加：
         // infoDlg_->setAttribute(Qt::WA_DeleteOnClose, false);
+        connect(infoDlg_, &inputinfodialog::audioDeviceSelected,
+                this, [this](const QString &id)
+                { recordAudioDeviceIdUtf8_ = id; 
+                qDebug() << "[AudioSelect] MainWindow store id=" << id; });
     }
 
     // 把目前最新的資訊丟進去
