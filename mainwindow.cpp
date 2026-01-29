@@ -147,6 +147,8 @@ MainWindow::MainWindow(QWidget *parent)
         connect(ui->btnShowEdid, &QPushButton::clicked, this, &MainWindow::onShowEdid);
     if (ui->btnRecord)
         connect(ui->btnRecord, &QPushButton::clicked, this, &MainWindow::onRecord);
+    if (ui->actionOpenRecordFolder)
+        connect(ui->actionOpenRecordFolder, &QAction::triggered, this, &MainWindow::onOpenRecordFolder);
     if (ui->actionOpenLogFolder)
         connect(ui->actionOpenLogFolder, &QAction::triggered, this, &MainWindow::onOpenLogFolder);
     if (ui->actionOpenSnapshot)
@@ -218,6 +220,17 @@ void MainWindow::onStop()
     h_ = nullptr;
 }
 
+void MainWindow::onOpenRecordFolder()
+{
+    QString baseDir = QCoreApplication::applicationDirPath() + "/recordings";
+
+    QDir dir(baseDir);
+    if (!dir.exists())
+        QDir().mkpath(baseDir);
+
+    QDesktopServices::openUrl(QUrl::fromLocalFile(dir.absolutePath()));
+}
+
 void MainWindow::onOpenLogFolder()
 {
     // main.cpp 在啟動時已把 logPath 存在 qApp property
@@ -242,7 +255,6 @@ void MainWindow::onOpenLogFolder()
 
 void MainWindow::onOpenSnapshot()
 {
-    // 快照輸出資料夾：<exe>/snapshots（跟 onSnapshot() 一致）
     QString baseDir = QCoreApplication::applicationDirPath() + "/snapshots";
 
     QDir dir(baseDir);
@@ -599,8 +611,11 @@ void MainWindow::onShowInputInfo()
                 qDebug() << "[AudioSelect] MainWindow store id=" << id; });
     }
 
+    infoDlg_->setCurrentAudioDevice(recordAudioDeviceIdUtf8_);
     // 把目前最新的資訊丟進去
     infoDlg_->setInfoText(lastInfoText_);
+
+    infoDlg_->setCurrentAudioDevice(recordAudioDeviceIdUtf8_);
 
     // 顯示成「非 modal」的小視窗（可以一邊看畫面一邊開著）
     infoDlg_->show();

@@ -41,6 +41,7 @@ private slots:
     void onToggleDebugLog(bool checked);
     void appendDebugLog(const QString &line);
     void onOpenLogFolder();
+    void onOpenRecordFolder();
     void onOpenSnapshot();
     void onShowInputInfo();
     void onShowDisplayInfo();

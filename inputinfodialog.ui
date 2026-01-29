@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>400</width>
-    <height>300</height>
+    <width>417</width>
+    <height>395</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -17,7 +17,10 @@
    <item row="0" column="0">
     <widget class="QPlainTextEdit" name="plainTextInfo"/>
    </item>
-   <item row="3" column="0">
+   <item row="1" column="0">
+    <widget class="QComboBox" name="comboAudioDevice"/>
+   </item>
+   <item row="5" column="0">
     <widget class="QDialogButtonBox" name="buttonBox">
      <property name="orientation">
       <enum>Qt::Orientation::Horizontal</enum>
@@ -34,8 +37,12 @@
      </property>
     </widget>
    </item>
-   <item row="1" column="0">
-    <widget class="QComboBox" name="comboAudioDevice"/>
+   <item row="3" column="0">
+    <widget class="QPushButton" name="btnRefresh">
+     <property name="text">
+      <string>Refresh</string>
+     </property>
+    </widget>
    </item>
   </layout>
  </widget>

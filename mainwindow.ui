@@ -98,12 +98,19 @@
      <string>View</string>
     </property>
     <addaction name="actionDebugLog"/>
-    <addaction name="actionOpenLogFolder"/>
-    <addaction name="actionOpenSnapshot"/>
     <addaction name="actionInputInfo"/>
     <addaction name="actionDisplayInfo"/>
    </widget>
+   <widget class="QMenu" name="menuOpen">
+    <property name="title">
+     <string>Open</string>
+    </property>
+    <addaction name="actionOpenRecordFolder"/>
+    <addaction name="actionOpenLogFolder"/>
+    <addaction name="actionOpenSnapshot"/>
+   </widget>
    <addaction name="menuView"/>
+   <addaction name="menuOpen"/>
   </widget>
   <widget class="QStatusBar" name="statusbar"/>
   <action name="actionDebugLog">
@@ -113,7 +120,7 @@
   </action>
   <action name="actionOpenLogFolder">
    <property name="text">
-    <string>Open Log Folder</string>
+    <string>Log Folder</string>
    </property>
   </action>
   <action name="actionInputInfo">
@@ -123,12 +130,17 @@
   </action>
   <action name="actionOpenSnapshot">
    <property name="text">
-    <string>Open Snapshot</string>
+    <string>Snapshot Folder</string>
    </property>
   </action>
   <action name="actionDisplayInfo">
    <property name="text">
     <string>Display Info</string>
+   </property>
+  </action>
+  <action name="actionOpenRecordFolder">
+   <property name="text">
+    <string>Record folder</string>
    </property>
   </action>
  </widget>
