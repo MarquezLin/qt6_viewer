@@ -56,6 +56,25 @@ MainWindow::MainWindow(QWidget *parent)
     ui->comboBackend->addItem("WinMF CPU", 0);
     // ui->comboBackend->addItem("DirectShow", 2);
 
+#ifdef _WIN32
+    // Optional backend: external CaptureSDK.dll (loaded at runtime)
+    ui->comboBackend->addItem("CaptureSDK", 100);
+    capSdk_ = new CaptureSdkSource(this);
+    connect(capSdk_, &CaptureSdkSource::frameReady, this, &MainWindow::onFrameArrived, Qt::QueuedConnection);
+    connect(capSdk_, &CaptureSdkSource::errorOccurred, this, [this](const QString &m)
+            { MainWindow::postLog(QStringLiteral("[CaptureSDK] %1").arg(m), true); });
+
+    // When CaptureSDK selected, device list is irrelevant (keep UI simple).
+    if (ui->comboBackend && ui->comboDevice)
+    {
+        connect(ui->comboBackend, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int)
+                {
+            const int backend = ui->comboBackend->currentData().toInt();
+            const bool isCapSdk = (backend == 100);
+            ui->comboDevice->setEnabled(!isCapSdk); });
+    }
+#endif
+
     gcap_device_info_t list[16];
 
     int n = 0;
@@ -177,10 +196,29 @@ MainWindow::~MainWindow()
 
 void MainWindow::onStart()
 {
-    if (h_)
+    // If either backend is running, ignore.
+    if (h_
+#ifdef _WIN32
+        || usingCaptureSdk_
+#endif
+    )
         return;
 
     int backend = ui->comboBackend ? ui->comboBackend->currentData().toInt() : 1;
+
+#ifdef _WIN32
+    if (backend == 100)
+    {
+        usingCaptureSdk_ = capSdk_ && capSdk_->start(0, 0);
+        if (!usingCaptureSdk_)
+        {
+            QMessageBox::warning(this, "CaptureSDK",
+                                 QStringLiteral("Start failed: %1").arg(capSdk_ ? capSdk_->lastError() : QStringLiteral("capSdk_ is null")));
+        }
+        return;
+    }
+#endif
+
     gcap_set_backend(backend);
 
     // 再把目前選到的 GPU index 丟進 DLL
@@ -205,6 +243,16 @@ void MainWindow::onStart()
 
 void MainWindow::onStop()
 {
+#ifdef _WIN32
+    if (usingCaptureSdk_)
+    {
+        if (capSdk_)
+            capSdk_->stop();
+        usingCaptureSdk_ = false;
+        return;
+    }
+#endif
+
     if (!h_)
         return;
 
@@ -266,6 +314,14 @@ void MainWindow::onOpenSnapshot()
 
 void MainWindow::onRecord()
 {
+#ifdef _WIN32
+    if (usingCaptureSdk_)
+    {
+        QMessageBox::information(this, "Record",
+                                 "CaptureSDK backend is enabled. This demo currently supports recording only via gcapture backend.");
+        return;
+    }
+#endif
     if (!h_)
     {
         QMessageBox::warning(this, "Record", "Please press Start to begin capturing the screen before recording.");

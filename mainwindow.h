@@ -15,6 +15,10 @@
 #include "info/capture_device_info.h"
 #include "info/display_output_info.h"
 
+#ifdef _WIN32
+#include "capturesdk/capture_sdk_source.h"
+#endif
+
 QT_BEGIN_NAMESPACE
 namespace Ui
 {
@@ -53,6 +57,11 @@ private:
     gcap_handle h_{};
     int deviceIndex_ = 0;
     bool recording_ = false;
+
+#ifdef _WIN32
+    CaptureSdkSource *capSdk_ = nullptr;
+    bool usingCaptureSdk_ = false;
+#endif
 
     // ---- 實際輸入來源資訊（由每一幀 frame 更新）----
     uint64_t lastFramePtsNs_ = 0; // 最後一幀的 pts

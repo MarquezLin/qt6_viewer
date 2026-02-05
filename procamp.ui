@@ -36,9 +36,9 @@
     </widget>
    </item>
    <item row="1" column="0">
-    <widget class="QLabel" name="label_Constrast">
+    <widget class="QLabel" name="label_Contrast">
      <property name="text">
-      <string>Constrast</string>
+      <string>Contrast</string>
      </property>
     </widget>
    </item>
@@ -78,9 +78,9 @@
     </widget>
    </item>
    <item row="3" column="0">
-    <widget class="QLabel" name="label_Satuation">
+    <widget class="QLabel" name="label_Saturation">
      <property name="text">
-      <string>Satuation</string>
+      <string>Saturation</string>
      </property>
     </widget>
    </item>

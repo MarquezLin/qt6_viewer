@@ -54,6 +54,15 @@ set(PROJECT_SOURCES
 
 )
 
+# -----------------------------
+# Optional backend: CaptureSDK.dll (no .lib required; loaded via LoadLibrary)
+# -----------------------------
+if (WIN32)
+  list(APPEND PROJECT_SOURCES
+       capturesdk/capture_sdk_source.h
+       capturesdk/capture_sdk_source.cpp)
+endif()
+
 if(${QT_VERSION_MAJOR} GREATER_EQUAL 6)
     qt_add_executable(qt6_viewer
         MANUAL_FINALIZATION
@@ -84,6 +93,14 @@ target_link_libraries(qt6_viewer PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
 target_link_libraries(qt6_viewer PRIVATE $<TARGET_LINKER_FILE:gcapture>)
 target_link_libraries(qt6_viewer PRIVATE Qt${QT_VERSION_MAJOR}::Widgets gcapture gdisplay dxgi)
 
+# CaptureSDK (Windows only): header-only include + copy DLL next to exe
+if (WIN32)
+  target_include_directories(qt6_viewer
+    PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/third_party/capturesdk/include
+  )
+endif()
+
 # ---- NVAPI：用 root 定義好的 NVAPI_ROOT ----
 target_include_directories(qt6_viewer PRIVATE "${NVAPI_ROOT}/include")
 target_link_libraries(qt6_viewer PRIVATE "${NVAPI_ROOT}/lib/x64/nvapi64.lib")
@@ -103,6 +120,14 @@ add_custom_command(TARGET qt6_viewer POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
           $<TARGET_FILE:gcapture>
           $<TARGET_FILE_DIR:qt6_viewer>)
+
+if (WIN32)
+  add_custom_command(TARGET qt6_viewer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_CURRENT_SOURCE_DIR}/third_party/capturesdk/bin/CaptureSDK.dll
+            $<TARGET_FILE_DIR:qt6_viewer>
+  )
+endif()
 
 # -----------------------------
 # Optional: copy external edid-decode.exe next to qt6_viewer.exe
